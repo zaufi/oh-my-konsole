@@ -73,4 +73,19 @@ without `sleep` wait 10 seconds; set `KONSOLE_DEMO_DEFAULT_SLEEP` to change that
 default. Commands and keys without `sleep` continue right away. Use `--help` for
 usage details.
 
+Commands starting with `asciinema record`, `asciinema rec`, or `asciinema session`
+automatically switch command completion checks to the recorded shell's terminal.
+The runner waits for that shell even with `wait: false`, then resumes watching the
+original shell when recording ends. With `-c` or `--command` there is no recorded
+shell, so such steps wait like any other command. Wrappers around `asciinema` and
+a custom `session.command` in its config file are not supported.
+
+The recorded shell looks idle while it still loads its startup files. Add a `sleep`
+to the asciinema step to let the prompt appear before the next step is typed:
+
+    - command: "asciinema rec demo.cast"
+      sleep: 1
+    - command: "echo hello"
+    - command: "exit"
+
 [1]: https://github.com/zaufi/zaufi-overlay/blob/master/kde-misc/oh-my-konsole/oh-my-konsole-scm.ebuild

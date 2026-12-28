@@ -17,7 +17,17 @@ setup()
 case $1 in
     --list-keys) printf '%s\n' 'esc    k:1' 'l      k:38' 'q      k:16' 'pageup k:104' ;;
     --list-x-keys) printf '%s\n' 'Escape k:1' 'exclam shift+k:2' ;;
-    *) cat >>"$DEMO_TEST_LOG" ;;
+    *)
+        while IFS= read -r line; do
+            printf '%s\n' "$line" >>"$DEMO_TEST_LOG"
+            case $line in
+                'type asciinema '*' -c '*|'type asciinema '*' --command'*) printf '2\n' >"$DEMO_TEST_LOG.busy" ;;
+                'type asciinema '*) : >"$DEMO_TEST_LOG.recording" ;;
+                'type sleep 2') printf '2\n' >"$DEMO_TEST_LOG.recording-busy" ;;
+                'type exit') rm -f "$DEMO_TEST_LOG.recording" ;;
+            esac
+        done
+        ;;
 esac
 EOF
     cat >"$BATS_TEST_TMPDIR/bin/sleep" <<'EOF'
@@ -26,6 +36,24 @@ printf 'sleep %s\n' "$1" >>"$DEMO_TEST_LOG"
 EOF
     cat >"$BATS_TEST_TMPDIR/bin/ps" <<'EOF'
 #!/usr/bin/env bash
+if [[ $1 == --ppid ]]; then
+    [[ $2 == 200 ]] || exit 1
+    if [[ -e $DEMO_TEST_LOG.recording-starting ]]; then
+        rm "$DEMO_TEST_LOG.recording-starting"
+        exit 1
+    fi
+    [[ -z ${DEMO_TEST_PS_STATUS:-} ]] || exit "$DEMO_TEST_PS_STATUS"
+    busy=$(cat "$DEMO_TEST_LOG.recording-busy" 2>/dev/null || printf 0)
+    if (( busy > 0 )); then
+        printf '%s\n' "$((busy - 1))" >"$DEMO_TEST_LOG.recording-busy"
+        printf 'recording busy\n' >>"$DEMO_TEST_LOG"
+        printf '300 300 400\n'
+    else
+        printf 'recording idle\n' >>"$DEMO_TEST_LOG"
+        printf '300 300 300\n'
+    fi
+    exit 0
+fi
 printf '1 %s\n' "${DEMO_TEST_TERMINAL:-konsole}"
 EOF
     cat >"$BATS_TEST_TMPDIR/bin/qdbus-qt6" <<'EOF'
@@ -44,6 +72,10 @@ case $3 in
     *.addSession) : >"$DEMO_TEST_LOG.added"; printf '0\n' ;;
     *.processId) printf '100\n' ;;
     *.foregroundProcessId)
+        if [[ -e $DEMO_TEST_LOG.recording ]]; then
+            printf '200\n'
+            exit 0
+        fi
         # $DEMO_TEST_LOG.busy holds how many polls still report a running command.
         busy=$(cat "$DEMO_TEST_LOG.busy" 2>/dev/null || printf 0)
         if (( busy > 0 )); then
@@ -249,6 +281,66 @@ EOF
     local poll=$'dbus org.kde.konsole.test /Sessions/3 foregroundProcessId'
     # The busy counter is consumed only by the first explicit wait.
     assert_equal "$(cat "$DEMO_TEST_LOG")" "$konsole_tab"$'\ntype top\nkey enter\nsleep 3\nkey q\nkey ctrl+l\nsleep 0.2\n'"$poll"$'\nsleep 0.5\n'"$poll"$'\nsleep 0.5\n'"$poll"$'\nsleep 0.5\n'"$poll"$'\nsleep 0.5\n'"$poll"$'\nsleep 0.5\n'"$poll"$'\ntype  # done\nkey enter\n'"$idle"$'\nsleep 0'
+}
+
+@test "waits inside an asciinema shell and returns to the original shell after exit" {
+    cat >"$BATS_TEST_TMPDIR/recording.yaml" <<'EOF'
+- command: asciinema record /tmp/demo.cast
+  wait: false
+- command: cd /tmp
+- command: sleep 2
+- command: echo done
+- command: exit
+- command: echo outside
+EOF
+    run --separate-stderr timeout 3 bash "$script" "$BATS_TEST_TMPDIR/recording.yaml"
+    assert_success
+    assert_stderr ''
+    assert_equal "$(cat "$DEMO_TEST_LOG.recording-busy")" 0
+    assert_file_not_exists "$DEMO_TEST_LOG.recording"
+    local actions
+    actions=$(cat "$DEMO_TEST_LOG")
+    [[ $actions == *$'recording idle\ntype cd /tmp'* ]]
+    [[ $actions == *$'recording busy\nsleep 0.5'*$'recording busy\nsleep 0.5'*$'recording idle\ntype echo done'* ]]
+    [[ $actions == *$'type echo outside\nkey enter\n'"$idle" ]]
+}
+
+@test "detects an asciinema recording without wait false" {
+    printf '%s\n' '- command: asciinema rec /tmp/demo.cast' '- command: echo done' >"$BATS_TEST_TMPDIR/recording.yaml"
+    run --separate-stderr timeout 3 bash "$script" "$BATS_TEST_TMPDIR/recording.yaml"
+    assert_success
+    assert_stderr ''
+    [[ $(cat "$DEMO_TEST_LOG") == *$'recording idle\ntype echo done'* ]]
+}
+
+@test "waits for a custom asciinema command to finish" {
+    local option
+    for option in "-c 'sleep 5'" "--command='sleep 5'"; do
+        : >"$DEMO_TEST_LOG"
+        printf '%s\n' "- command: asciinema rec $option /tmp/demo.cast" '- command: echo done' >"$BATS_TEST_TMPDIR/recording.yaml"
+        run --separate-stderr timeout 3 bash "$script" "$BATS_TEST_TMPDIR/recording.yaml"
+        assert_success
+        assert_stderr ''
+        assert_equal "$(cat "$DEMO_TEST_LOG.busy")" 0
+        [[ $(cat "$DEMO_TEST_LOG") != *'recording idle'* ]]
+    done
+}
+
+@test "waits for asciinema to create its child terminal" {
+    : >"$DEMO_TEST_LOG.recording-starting"
+    printf '%s\n' '- command: asciinema session -o /tmp/demo.cast' '- command: echo done' >"$BATS_TEST_TMPDIR/recording.yaml"
+    run --separate-stderr timeout 3 bash "$script" "$BATS_TEST_TMPDIR/recording.yaml"
+    assert_success
+    assert_stderr ''
+    assert_file_not_exists "$DEMO_TEST_LOG.recording-starting"
+    [[ $(cat "$DEMO_TEST_LOG") == *$'sleep 0.5'*$'recording idle\ntype echo done'* ]]
+}
+
+@test "stops when the recorded shell cannot be inspected" {
+    export DEMO_TEST_PS_STATUS=2
+    printf '%s\n' '- command: asciinema record /tmp/demo.cast' >"$BATS_TEST_TMPDIR/recording.yaml"
+    run --separate-stderr timeout 3 bash "$script" "$BATS_TEST_TMPDIR/recording.yaml"
+    assert_failure 2
 }
 
 @test "rejects unknown keys before opening a tab" {

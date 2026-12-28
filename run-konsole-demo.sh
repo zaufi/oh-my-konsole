@@ -35,6 +35,12 @@ override that. Then it sleeps for the step's sleep. Comments without
 sleep use the default delay; commands and keys without sleep don't sleep.
 KONSOLE_DEMO_DEFAULT_SLEEP sets the default delay (10 seconds).
 
+Commands starting with asciinema record, rec or session are special-cased:
+the runner waits for the recorded shell, then watches its terminal instead.
+With -c or --command there is no recorded shell, so wait works as usual.
+The recorded shell looks idle while it still loads its startup files; add
+sleep: 1 (or more) to the asciinema step to let its prompt appear first.
+
 Requirements:
     dotool for typing; yq v4 for YAML; qdbus-qt6 and ps for the new tab.
     Typing sends input to the focused window; keep the new tab focused.
@@ -144,13 +150,28 @@ function new-terminal-tab()
 
 function wait-for-shell()
 {
-    local fg_pid
+    local fg_pid children child_pid pgid tpgid status
     # Let the typed Enter reach the shell before checking its foreground process.
     sleep 0.2
     while :; do
         fg_pid=$(qdbus-qt6 "$demo_service" "$demo_session" org.kde.konsole.Session.foregroundProcessId) \
             || return $?
-        (( fg_pid == demo_shell_pid )) && return 0
+        if (( fg_pid == demo_shell_pid )); then
+            demo_recording=false
+            return 0
+        fi
+        if [[ ${demo_recording:-false} == true ]]; then
+            # asciinema's child shell has its own terminal and foreground process group.
+            children=$(ps --ppid "$fg_pid" -o pid= -o pgid= -o tpgid=) || {
+                status=$?
+                (( status == 1 )) || return "$status"  # No child yet is normal during startup.
+            }
+            while read -r child_pid pgid tpgid; do
+                if (( child_pid == pgid && pgid == tpgid && tpgid > 0 )); then
+                    return 0
+                fi
+            done <<<"$children"
+        fi
         sleep 0.5
     done
 }
@@ -240,7 +261,12 @@ function step()
         key) printf 'key %s\n' "$2" | dotool || return $? ;;
         *) printf 'step: unknown kind: %s\n' "$1" >&2; return 2 ;;
     esac
-    if [[ $3 == true ]]; then
+    # shortcut: unwrapped asciinema shell sessions only, extend detection if other launch forms are needed.
+    if [[ $1 == command && $2 =~ ^[[:space:]]*asciinema[[:space:]]+(record|rec|session)([[:space:]]|$) \
+        && ! $2 =~ [[:space:]](-c|--command) ]]; then
+        demo_recording=true
+        wait-for-shell || return $?
+    elif [[ $3 == true ]]; then
         wait-for-shell || return $?
     fi
     [[ -z $sleep_time_after ]] || sleep "$sleep_time_after"
