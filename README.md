@@ -9,14 +9,20 @@ SSH command or Docker container (that is what available
 
 The following color schemes are available:
 
-- `OMKGreenOnBlack` which is almost the same as the `GreenOnBlack`
-  shipped w/ `konsole`, except 0.85 transparency of background;
+- `OMKGreenOnBlack` is based on the `GreenOnBlack` shipped with
+  `konsole`, with adjusted foreground and ANSI colors and 0.85 background opacity;
 - `OMKDefault` is a symbolic link to `OMKGreenOnBlack`;
 - `OMKRootShell`, `OMKDockerShell` and `OMKSSHShell` color
   schemes used when `su`/`sudo ...`, `docker run ...` and
   `ssh ...` command runs correspondingly. They differ from
   the default scheme only by the background color: dark red,
   yellow and blue.
+
+All schemes target at least 3:1 contrast for faint (dim) foreground colors against
+their configured background, before transparency. Normal ANSI black still matches
+the background; faint black is gray so it remains visible. Desktop content behind
+the translucent background can reduce readability. Explicit 256-color and RGB text
+retain Konsole's existing dim behavior.
 
 
 ## How to install
