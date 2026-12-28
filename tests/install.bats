@@ -53,3 +53,43 @@ setup()
     assert_file_executable "$BATS_TEST_TMPDIR/stage/custom bin/run-konsole-demo"
     assert_file_not_exists "$BATS_TEST_TMPDIR/stage/user bin/run-konsole-demo"
 }
+
+@test "preserves the default scheme symlink for system and user installations" {
+    local mode data_dir
+    for mode in system user; do
+        data_dir=$BATS_TEST_TMPDIR/$mode/usr/share/konsole
+        if [[ $mode == user ]]; then
+            data_dir="$BATS_TEST_TMPDIR/$mode/user data/konsole"
+        fi
+        run env XDG_DATA_HOME='/user data' DESTDIR="$BATS_TEST_TMPDIR/$mode" bash install.sh "--$mode"
+        assert_success
+        [[ -L $data_dir/OMKDefault.colorscheme ]]
+        assert_equal "$(readlink "$data_dir/OMKDefault.colorscheme")" OMKGreenOnBlack.colorscheme
+        assert_file_permission 644 "$data_dir/OMKGreenOnBlack.colorscheme"
+        run cmp "$data_dir/OMKDefault.colorscheme" "$data_dir/OMKGreenOnBlack.colorscheme"
+        assert_success
+    done
+}
+
+@test "replaces an old default scheme copy and supports reinstalling the symlink" {
+    local mode data_dir
+    for mode in system user; do
+        data_dir=$BATS_TEST_TMPDIR/$mode/usr/share/konsole
+        if [[ $mode == user ]]; then
+            data_dir="$BATS_TEST_TMPDIR/$mode/user data/konsole"
+        fi
+        mkdir -p "$data_dir"
+        printf 'old scheme\n' >"$data_dir/OMKDefault.colorscheme"
+        run env XDG_DATA_HOME='/user data' DESTDIR="$BATS_TEST_TMPDIR/$mode" bash install.sh "--$mode"
+        assert_success
+        [[ -L $data_dir/OMKDefault.colorscheme ]]
+        assert_equal "$(readlink "$data_dir/OMKDefault.colorscheme")" OMKGreenOnBlack.colorscheme
+
+        run env XDG_DATA_HOME='/user data' DESTDIR="$BATS_TEST_TMPDIR/$mode" bash install.sh "--$mode"
+        assert_success
+        [[ -L $data_dir/OMKDefault.colorscheme ]]
+        assert_equal "$(readlink "$data_dir/OMKDefault.colorscheme")" OMKGreenOnBlack.colorscheme
+        run cmp scheme/OMKGreenOnBlack.colorscheme "$data_dir/OMKDefault.colorscheme"
+        assert_success
+    done
+}

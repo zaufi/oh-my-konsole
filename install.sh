@@ -79,9 +79,17 @@ fi
 
 # TODO Check shopt
 
+install -d "${DESTDIR}${_dst_data_dir}" || exit
 for f in profile/* scheme/*; do
-    echo install -m 0644 -D "${f}" "${DESTDIR}${_dst_data_dir}/$(basename "${f}")"
-    install -m 0644 -D "${f}" "${DESTDIR}${_dst_data_dir}/$(basename "${f}")"
+    _dst_file="${DESTDIR}${_dst_data_dir}/${f##*/}"
+    if [[ -L ${f} ]]; then
+        _link_target=$(readlink -- "${f}") || exit
+        echo ln -sfnT -- "${_link_target}" "${_dst_file}"
+        ln -sfnT -- "${_link_target}" "${_dst_file}" || exit
+    else
+        echo install -m 0644 -D "${f}" "${_dst_file}"
+        install -m 0644 -D "${f}" "${_dst_file}" || exit
+    fi
 done
 
 echo install -m 0644 -D conf.d/oh-my-konsole "${DESTDIR}${_dst_sample_config}"
