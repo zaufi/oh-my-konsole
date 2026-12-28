@@ -14,14 +14,20 @@ on:
   # enable this workflow to be reused
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   pre-commit-checks:
     name: Checking `pre-commit` hooks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Checking configured hooks
         uses: pre-commit/action@v3.0.1
